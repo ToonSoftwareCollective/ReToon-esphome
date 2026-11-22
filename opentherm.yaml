@@ -15,10 +15,18 @@
 #
 # Control is the Toon's: it writes the heating switch and the flow setpoint
 # every minute. When that stops for five minutes (Toon off, WiFi gone) this
-# ESP stops asking for heat by itself; hot water and the boiler's own frost
-# protection keep working. The hot water setpoint and the maximum flow
-# temperature are only read: OpenTherm here writes what it controls in every
-# round, and boilers keep those two in memory that wears out.
+# ESP stops asking for heat (and cooling) by itself; hot water and the
+# boiler's own frost protection keep working.
+#
+# The hot water setpoint (id 56) is written only when the Toon changes it:
+# the OpenTherm component writes what it controls in every round, and boilers
+# keep this one in memory that wears out, so in the rounds between, the write
+# is turned into a read (before_send below). The maximum flow temperature is
+# only read.
+#
+# The readings go to the Toon (and Home Assistant) when they change, and
+# otherwise once a minute: the boiler is asked several times a second, and
+# the Toon only needs to know that it still answers.
 #
 # Adding this ESP to Home Assistant as well is fine for watching; the Toon
 # overwrites a change made there within a minute.
@@ -33,7 +41,7 @@ esphome:
   min_version: 2025.6.0
   project:
     name: retoon.opentherm
-    version: "1.0"
+    version: "2.0"
 
 logger:
 
@@ -66,11 +74,34 @@ globals:
     type: bool
     restore_value: false
     initial_value: "false"
+  # the hot water setpoint last written to the boiler (id 56, f8.8)
+  - id: retoon_dhw_written
+    type: int
+    restore_value: false
+    initial_value: "-1"
 
 opentherm:
   id: retoon_ot
   in_pin: ${in_pin}
   out_pin: ${out_pin}
+  before_send:
+    then:
+      - lambda: |-
+          // id 56, the hot water setpoint: written once when it changes (and
+          // not before the Toon has set it), read in all other rounds
+          if (x.id == 56 && x.type == 1) {
+            float want = id(retoon_t_dhw_set).state;
+            int raw = x.valueHB << 8 | x.valueLB;
+            if (std::isnan(want) || raw == id(retoon_dhw_written)) {
+              x.type = 0;
+              x.valueHB = 0;
+              x.valueLB = 0;
+            } else {
+              // also when the boiler refuses it: only tried again on a change
+              id(retoon_dhw_written) = raw;
+              ESP_LOGI("retoon", "Hot water setpoint %.1f written", want);
+            }
+          }
 
 switch:
   - platform: opentherm
@@ -83,6 +114,10 @@ switch:
       id: retoon_dhw_enable
       name: Hot water
       restore_mode: ALWAYS_ON
+    cooling_enable:
+      id: retoon_cooling_enable
+      name: Cooling
+      restore_mode: ALWAYS_OFF
 
 number:
   - platform: opentherm
@@ -112,61 +147,118 @@ number:
       step: 0.1
       initial_value: 0
       restore_value: false
+    # the hot water setpoint the Toon wants; no value until it sets one
+    t_dhw_set:
+      id: retoon_t_dhw_set
+      name: Hot water target
+      min_value: 30
+      max_value: 80
+      step: 1
+      restore_value: false
+    cooling_control:
+      id: retoon_cooling_control
+      name: Cooling level
+      min_value: 0
+      max_value: 100
+      step: 1
+      initial_value: 0
+      restore_value: false
+
+# what is passed on: a change of at least this much at once, otherwise the
+# value once a minute (so the Toon sees the boiler still answers)
+.on_change_01: &on_change_01
+  - or:
+      - delta: 0.1
+      - throttle: 60s
+.on_change_005: &on_change_005
+  - or:
+      - delta: 0.05
+      - throttle: 60s
+.on_change_1: &on_change_1
+  - or:
+      - delta: 1
+      - throttle: 60s
 
 sensor:
   - platform: opentherm
     t_boiler:
       name: Boiler water
+      filters: *on_change_01
     t_ret:
       name: Return water
+      filters: *on_change_01
     rel_mod_level:
       name: Modulation
+      filters: *on_change_1
     ch_pressure:
       name: Water pressure
+      filters: *on_change_005
     t_dhw:
       name: Hot water temperature
+      filters: *on_change_01
     dhw_flow_rate:
       name: Hot water flow
+      filters: *on_change_01
     t_outside:
       name: Outside temperature
+      filters: *on_change_01
     t_exhaust:
       name: Exhaust temperature
+      filters: *on_change_1
     t_dhw_set:
       name: Hot water setpoint
+      filters: *on_change_01
     max_t_set:
       name: Maximum flow setpoint
+      filters: *on_change_01
     t_dhw_set_ub:
       name: Hot water setpoint upper limit
+      filters: *on_change_1
     t_dhw_set_lb:
       name: Hot water setpoint lower limit
+      filters: *on_change_1
     fan_speed:
       name: Fan speed
+      filters: *on_change_1
     fan_speed_setpoint:
       name: Fan speed setpoint
+      filters: *on_change_1
     flame_current:
       name: Flame current
+      filters: *on_change_01
     burner_starts:
       name: Burner starts
+      filters: *on_change_1
     ch_pump_starts:
       name: Heating pump starts
+      filters: *on_change_1
     dhw_pump_valve_starts:
       name: Hot water pump starts
+      filters: *on_change_1
     dhw_burner_starts:
       name: Hot water burner starts
+      filters: *on_change_1
     burner_operation_hours:
       name: Burner hours
+      filters: *on_change_1
     ch_pump_operation_hours:
       name: Heating pump hours
+      filters: *on_change_1
     dhw_pump_valve_operation_hours:
       name: Hot water pump hours
+      filters: *on_change_1
     dhw_burner_operation_hours:
       name: Hot water burner hours
+      filters: *on_change_1
     opentherm_version_device:
       name: Boiler OpenTherm version
+      filters: *on_change_1
     device_type:
       name: Boiler product type
+      filters: *on_change_1
     device_version:
       name: Boiler product version
+      filters: *on_change_1
 
 binary_sensor:
   - platform: opentherm
@@ -183,7 +275,7 @@ binary_sensor:
     dhw_present:
       name: Has hot water
     control_type_on_off:
-      name: On/off control type
+      name: On off control type
     service_request:
       name: Service request
     lockout_reset:
@@ -196,6 +288,10 @@ binary_sensor:
       name: Air pressure fault
     water_over_temp:
       name: Water over temperature
+    cooling_active:
+      name: Cooling active
+    cooling_supported:
+      name: Can cool
 
 # no word from the Toon for a while: no heat request (hot water stays)
 interval:
@@ -206,12 +302,17 @@ interval:
             lambda: |-
               return !id(retoon_failsafe) &&
                      millis() - id(retoon_last_seen) > ${failsafe_minutes} * 60000UL &&
-                     (id(retoon_ch_enable).state || id(retoon_t_set).state > 0);
+                     (id(retoon_ch_enable).state || id(retoon_t_set).state > 0 ||
+                      id(retoon_cooling_enable).state);
           then:
             - logger.log:
                 level: WARN
-                format: "No word from the Toon for ${failsafe_minutes} minutes: heating request off"
+                format: "No word from the Toon for ${failsafe_minutes} minutes: heating and cooling request off"
             - switch.turn_off: retoon_ch_enable
+            - switch.turn_off: retoon_cooling_enable
+            - number.set:
+                id: retoon_cooling_control
+                value: 0
             - number.set:
                 id: retoon_t_set
                 value: 0
