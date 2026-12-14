@@ -3,6 +3,15 @@
 ESPHome configurations for [ReToon](https://github.com/ToonSoftwareCollective/ReToon-images),
 the replacement system for the Toon thermostat.
 
+## ReToon repositories
+
+| Repository | What is in it |
+|---|---|
+| [ReToon](https://github.com/ToonSoftwareCollective/ReToon) | The setup app for the original Toon software: installs ReToon on a rooted Toon 2 or Toon 1. Start here. Issues and ideas for ReToon go here too. |
+| [ReToon-images](https://github.com/ToonSoftwareCollective/ReToon-images) | ReToon itself: one release per version with the system images that the setup app installs and the Toon's own updates download, plus the documentation and the source. |
+| [ReToon-apps](https://github.com/ToonSoftwareCollective/ReToon-apps) | Apps that run on ReToon and draw their own card on the screen, installed from the Toon's web interface. Also how to write your own app. |
+| **ReToon-esphome** (this one) | ESPHome configurations to use with ReToon, such as OpenTherm over WiFi for the boiler. The Toon's web interface makes the configuration that uses them. |
+
 ## OpenTherm over WiFi
 
 An ESP32 or ESP8266 with an OpenTherm adapter at the boiler, running ESPHome,
